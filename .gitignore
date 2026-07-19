@@ -1,0 +1,5 @@
+node_modules/
+orders.db
+orders.db-wal
+orders.db-shm
+.DS_Store
