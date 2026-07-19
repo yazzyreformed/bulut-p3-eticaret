@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BulutShop - E-Ticaret (Otomatik Olceklendirme)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; background:#f6f7fb; margin:0; color:#1e293b; }
+  header { background:#111827; color:#fff; padding:14px 22px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:20px; margin:0; }
+  .scale { font-size:12px; background:#1f2937; padding:6px 12px; border-radius:20px; }
+  .scale b { color:#34d399; }
+  main { max-width:1080px; margin:20px auto; padding:0 16px; display:grid; grid-template-columns:1fr 320px; gap:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:14px; }
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:16px; text-align:center; }
+  .emoji { font-size:44px; }
+  .card h3 { font-size:15px; margin:8px 0 2px; }
+  .cat { font-size:12px; color:#94a3b8; }
+  .price { font-size:18px; font-weight:800; color:#2563eb; margin:8px 0; }
+  button { background:#2563eb; color:#fff; border:0; border-radius:8px; padding:9px 12px; cursor:pointer; font-size:14px; font-weight:600; }
+  button:hover { background:#1d4ed8; }
+  aside { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:18px; height:fit-content; position:sticky; top:20px; }
+  aside h2 { font-size:17px; margin:0 0 12px; }
+  .cart-item { display:flex; justify-content:space-between; font-size:14px; padding:6px 0; border-bottom:1px solid #f1f5f9; }
+  .total { font-size:20px; font-weight:800; margin:12px 0; text-align:right; }
+  input { width:100%; padding:9px; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:10px; }
+  .full { width:100%; }
+  .msg { background:#dcfce7; border:1px solid #22c55e; color:#166534; padding:12px; border-radius:8px; margin-top:10px; font-size:14px; }
+  .muted { color:#94a3b8; font-size:14px; }
+  @media(max-width:820px){ main{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛒 BulutShop</h1>
+  <div class="scale">Aktif sunucu (instance): <b id="workers">?</b> · isteği karşılayan: <span id="served">?</span></div>
+</header>
+
+<main>
+  <section>
+    <h2>Ürünler</h2>
+    <div class="grid" id="products"><p class="muted">Yükleniyor…</p></div>
+  </section>
+
+  <aside>
+    <h2>Sepet</h2>
+    <div id="cart"><p class="muted">Sepet boş.</p></div>
+    <div class="total" id="total"></div>
+    <input id="name" placeholder="Ad Soyad">
+    <button class="full" id="checkout">Siparişi Tamamla</button>
+    <div id="result"></div>
+  </aside>
+</main>
+
+<script>
+let products = [], cart = {};
+
+async function loadProducts() {
+  const r = await fetch('/api/products'); products = await r.json();
+  document.getElementById('products').innerHTML = products.map(p => `
+    <div class="card">
+      <div class="emoji">${p.emoji}</div>
+      <h3>${p.ad}</h3>
+      <div class="cat">${p.kategori}</div>
+      <div class="price">${p.fiyat.toLocaleString('tr-TR')} ₺</div>
+      <button onclick="add(${p.id})">Sepete Ekle</button>
+    </div>`).join('');
+}
+
+function add(id) { cart[id] = (cart[id]||0) + 1; renderCart(); }
+function remove(id) { if(cart[id]){cart[id]--; if(!cart[id]) delete cart[id];} renderCart(); }
+
+function renderCart() {
+  const el = document.getElementById('cart');
+  const ids = Object.keys(cart);
+  if (!ids.length) { el.innerHTML='<p class="muted">Sepet boş.</p>'; document.getElementById('total').textContent=''; return; }
+  let total = 0;
+  el.innerHTML = ids.map(id => {
+    const p = products.find(x=>x.id==id); const sub = p.fiyat*cart[id]; total += sub;
+    return `<div class="cart-item"><span>${p.emoji} ${p.ad} ×${cart[id]}</span>
+      <span>${sub.toLocaleString('tr-TR')} ₺ <a href="#" onclick="remove(${id});return false" style="color:#ef4444">✕</a></span></div>`;
+  }).join('');
+  document.getElementById('total').textContent = 'Toplam: ' + total.toLocaleString('tr-TR') + ' ₺';
+}
+
+document.getElementById('checkout').onclick = async () => {
+  const items = Object.keys(cart).map(id => ({ id:+id, qty:cart[id] }));
+  if (!items.length) return;
+  const r = await fetch('/api/checkout', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ musteri: document.getElementById('name').value, items }) });
+  const d = await r.json();
+  if (d.ok) {
+    document.getElementById('result').innerHTML =
+      `<div class="msg">✅ Sipariş alındı! No: <b>#${d.siparisNo}</b> · Tutar: ${d.toplam.toLocaleString('tr-TR')} ₺<br>
+       <small>Bu isteği karşılayan sunucu: worker ${d.servedBy}</small></div>`;
+    cart = {}; renderCart();
+  }
+};
+
+// Olceklendirme gostergesi (hangi instance kac worker)
+async function scaleInfo() {
+  try {
+    const r = await fetch('/api/scale-info'); const d = await r.json();
+    document.getElementById('workers').textContent = d.activeWorkers + ' / ' + d.maxWorkers;
+    document.getElementById('served').textContent = 'worker ' + d.servedBy;
+  } catch(e){}
+}
+
+loadProducts(); scaleInfo(); setInterval(scaleInfo, 1500);
+</script>
+</body>
+</html>
