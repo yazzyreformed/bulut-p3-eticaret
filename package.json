@@ -1,13 +1,16 @@
 {
   "name": "proje4-eticaret",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Otomatik olceklenen bulut e-ticaret platformu",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   },
   "keywords": [],
-  "author": "",
+  "author": "Selman Yasin Zemheri",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {

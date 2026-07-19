@@ -16,28 +16,37 @@
 const cluster = require("node:cluster");
 const os = require("node:os");
 const path = require("node:path");
-const { DatabaseSync } = require("node:sqlite");
+
+// node:sqlite yalnizca Node 22+ ile gelir. Bulutta platform eski olursa
+// uygulama cokmesin diye guvenli sekilde yukleyip, yoksa bellek-ici depolamaya duseriz.
+let DatabaseSync = null;
+try { ({ DatabaseSync } = require("node:sqlite")); }
+catch (e) { console.warn("[UYARI] node:sqlite bulunamadi, siparisler bellekte tutulacak."); }
 
 const DB_PATH = path.join(__dirname, "orders.db");
 
 // --- Olceklendirme parametreleri ---
-const MIN_WORKERS = 2;                     // en az instance
-const MAX_WORKERS = Math.min(6, os.cpus().length); // en fazla instance
+// AWS Elastic Beanstalk uzerinde PORT ortam degiskeni ile gelir (genelde 8080).
+// Yerelde ise 5003 kullanilir.
+const PORT = parseInt(process.env.PORT) || 5003;
+const MIN_WORKERS = parseInt(process.env.MIN_WORKERS) || 2;   // en az instance
+const MAX_WORKERS = parseInt(process.env.MAX_WORKERS) || 6;   // en fazla instance
 const RPS_UP = 25;    // worker basina bu RPS asilirsa olcekle
 const RPS_DOWN = 5;   // worker basina bu RPS'nin altina duserse kucult
-const PORT = 5003;
 
 /* =========================================================================
  *  ANA SUREC (PRIMARY) - Yuk dengeleyici + otomatik olceklendirici
  * ========================================================================= */
 if (cluster.isPrimary) {
   // Veritabanini SADECE ana surec bir kez kurar (worker'lar arasi kilit yasanmasin).
-  const initDb = new DatabaseSync(DB_PATH);
-  initDb.exec("PRAGMA journal_mode = WAL");
-  initDb.exec(`CREATE TABLE IF NOT EXISTS siparisler(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    musteri TEXT, urunler TEXT, toplam REAL, tarih TEXT)`);
-  initDb.close();
+  if (DatabaseSync) {
+    const initDb = new DatabaseSync(DB_PATH);
+    initDb.exec("PRAGMA journal_mode = WAL");
+    initDb.exec(`CREATE TABLE IF NOT EXISTS siparisler(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      musteri TEXT, urunler TEXT, toplam REAL, tarih TEXT)`);
+    initDb.close();
+  }
 
   const workerReq = new Map(); // worker.id -> son araliktaki istek sayisi
 
@@ -105,10 +114,24 @@ if (cluster.isPrimary) {
 const express = require("express");
 const products = require("./data/products");
 
-// Her worker ayni SQLite dosyasini kullanir (AWS RDS ortak veritabani gibi).
-// Tablo/WAL ana surecte kuruldu; burada sadece acip busy_timeout veriyoruz.
-const db = new DatabaseSync(DB_PATH);
-db.exec("PRAGMA busy_timeout = 5000");
+// Siparis deposu: SQLite varsa onu (AWS RDS ortak veritabani karsiligi), yoksa
+// bellek-ici bir diziyi kullanir. Boylece eski bir Node platformunda da calisir.
+let store;
+if (DatabaseSync) {
+  const db = new DatabaseSync(DB_PATH);
+  db.exec("PRAGMA busy_timeout = 5000");
+  store = {
+    add: (m, u, t, d) => db.prepare(
+      "INSERT INTO siparisler(musteri,urunler,toplam,tarih) VALUES(?,?,?,?)").run(m, u, t, d).lastInsertRowid,
+    list: () => db.prepare("SELECT * FROM siparisler ORDER BY id DESC LIMIT 20").all(),
+  };
+} else {
+  const mem = [];
+  store = {
+    add: (m, u, t, d) => { const id = mem.length + 1; mem.unshift({ id, musteri: m, urunler: u, toplam: t, tarih: d }); return id; },
+    list: () => mem.slice(0, 20),
+  };
+}
 
 let reqCount = 0;         // bu araliktaki istek sayisi (olceklendirme icin)
 let workerCount = MIN_WORKERS;
@@ -151,15 +174,12 @@ app.post("/api/checkout", (req, res) => {
     detay.push(`${p.ad} x${adet}`);
   }
   const tarih = new Date().toISOString();
-  const info = db.prepare(
-    "INSERT INTO siparisler(musteri,urunler,toplam,tarih) VALUES(?,?,?,?)"
-  ).run(musteri || "Misafir", detay.join(", "), toplam, tarih);
-  res.json({ ok: true, siparisNo: info.lastInsertRowid, toplam, servedBy: process.pid });
+  const siparisNo = store.add(musteri || "Misafir", detay.join(", "), toplam, tarih);
+  res.json({ ok: true, siparisNo, toplam, servedBy: process.pid });
 });
 
 app.get("/api/orders", (req, res) => {
-  const rows = db.prepare("SELECT * FROM siparisler ORDER BY id DESC LIMIT 20").all();
-  res.json(rows);
+  res.json(store.list());
 });
 
 app.get("/health", (req, res) => res.json({ status: "ok", worker: process.pid }));
