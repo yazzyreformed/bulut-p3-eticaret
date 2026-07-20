@@ -8,3 +8,4 @@ orders.db-shm
 .elasticbeanstalk/*
 !.elasticbeanstalk/*.cfg.yml
 !.elasticbeanstalk/*.global.yml
+VIDEO-SCRIPT-*.md
