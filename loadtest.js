@@ -5,13 +5,16 @@
  * olceklendirici yeni worker'lar EKLER (scale up). Istek bitince yuk dusunce
  * fazla worker'lar KAPATILIR (scale down) - AWS Auto Scaling gibi.
  *
- * Calistirma:  node loadtest.js
- * Ayni anda server.js'in terminalinde SCALE UP / SCALE DOWN mesajlarini izleyin.
+ * Calistirma (yerel):  node loadtest.js
+ * Calistirma (AWS):    node loadtest.js http://p4-eticaret-env.xxxx.eu-north-1.elasticbeanstalk.com
+ * Ayni anda tarayicidaki "Aktif sunucu" sayacinin arttigini izleyin.
  */
 
-const URL = "http://localhost:5003/api/products";
-const SURE_SN = 12;      // toplam yuk suresi
-const ES_ZAMANLI = 60;   // ayni anda ucusan istek sayisi
+// Hedef adres: argumanla verilebilir, verilmezse yerel sunucu.
+const BASE = (process.argv[2] || "http://localhost:5003").replace(/\/$/, "");
+const URL = BASE + "/api/products";
+const SURE_SN = parseInt(process.argv[4]) || 15;   // toplam yuk suresi (sn)
+const ES_ZAMANLI = parseInt(process.argv[3]) || 80; // ayni anda ucusan istek sayisi
 
 const servedBy = {};
 let toplam = 0;
@@ -37,7 +40,7 @@ async function surekli(bitis) {
   // Ilerleme gostergesi
   const t = setInterval(async () => {
     try {
-      const r = await fetch("http://localhost:5003/api/scale-info");
+      const r = await fetch(BASE + "/api/scale-info");
       const d = await r.json();
       console.log(`  ... ${toplam} istek gonderildi | aktif worker: ${d.activeWorkers}/${d.maxWorkers}`);
     } catch (e) {}
